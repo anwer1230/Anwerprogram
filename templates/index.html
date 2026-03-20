@@ -424,10 +424,14 @@
             <div style="text-align:center;margin-bottom:20px">
                 <div style="font-size:40px">📱</div>
                 <p style="color:var(--text-muted);font-size:13px;margin-top:8px">تم إرسال كود التحقق إلى هاتفك</p>
+                <div id="autoCodeIndicator" style="display:flex;align-items:center;justify-content:center;gap:6px;margin-top:10px;padding:8px 12px;background:rgba(88,101,242,.08);border-radius:8px;font-size:12px;color:var(--primary)">
+                    <i class="fas fa-circle-notch fa-spin"></i>
+                    <span>يتم البحث عن الكود تلقائياً...</span>
+                </div>
             </div>
             <div class="form-group">
                 <label class="form-label">كود التحقق</label>
-                <input type="text" class="form-input" id="verifyCode" placeholder="أدخل الكود المؤلف من 5 أرقام" maxlength="5" style="font-size:20px;text-align:center;letter-spacing:8px">
+                <input type="text" class="form-input" id="verifyCode" placeholder="أدخل الكود المؤلف من 5 أرقام" maxlength="5" style="font-size:20px;text-align:center;letter-spacing:8px;transition:all .3s">
             </div>
             <button class="btn btn-success btn-lg" onclick="verifyCode(event)">
                 <i class="fas fa-check"></i> تحقق من الكود
@@ -835,6 +839,46 @@ function initSocket() {
     socket.on('log_update', data => addLog(data.message || data));
     socket.on('new_alert', data => handleNewAlert(data));
     socket.on('auto_reply_event', data => handleAutoReplyEvent(data));
+
+    // كشف إلغاء الجلسة من تيليجرام
+    socket.on('session_revoked', data => {
+        showToast(data.message || '⚠️ تم إلغاء جلسة تيليجرام', 'error');
+        addLog(data.message || '🔴 الجلسة أُلغيت', 'alert');
+        updateLoginUI({ logged_in: false, awaiting_code: false, awaiting_password: false, is_running: false });
+        closeLoginModal();
+        // تحديث فوري للحالة من السيرفر
+        setTimeout(refreshStatus, 1500);
+    });
+
+    // استلام كود التحقق تلقائياً
+    socket.on('auto_code', data => {
+        const codeInput = document.getElementById('verifyCode');
+        const indicator = document.getElementById('autoCodeIndicator');
+        if (codeInput && data.code) {
+            codeInput.value = data.code;
+            // تأكيد بصري أن الكود وصل
+            codeInput.style.borderColor = 'var(--success)';
+            codeInput.style.background = 'rgba(59,165,92,.08)';
+            // تحديث المؤشر
+            if (indicator) {
+                indicator.style.background = 'rgba(59,165,92,.1)';
+                indicator.style.color = 'var(--success)';
+                indicator.innerHTML = '<i class="fas fa-check-circle"></i><span>تم استلام الكود تلقائياً! جارٍ التحقق...</span>';
+            }
+            showToast('📩 تم استلام الكود تلقائياً! جارٍ التحقق...', 'success');
+            addLog('📩 تم استلام كود التحقق تلقائياً - يتم التحقق...', 'success');
+            // تحقق تلقائي بعد 1.5 ثانية
+            setTimeout(() => {
+                const verifyBtn = document.querySelector('#loginStep2 .btn-success');
+                if (verifyBtn && !verifyBtn.disabled && codeInput.value.length === 5) {
+                    verifyBtn.click();
+                }
+                // إعادة اللون الطبيعي
+                codeInput.style.borderColor = '';
+                codeInput.style.background = '';
+            }, 1500);
+        }
+    });
 
     socket.on('stats_update', data => {
         if (data.sent !== undefined) document.getElementById('statSent').textContent = data.sent;

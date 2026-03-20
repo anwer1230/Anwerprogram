@@ -204,16 +204,135 @@ class TelegramClientManager:
                 await self._register_event_handlers()
                 logger.info(f"✅ {self.user_id} auto-authorized")
 
+            check_counter = 0
             while not self.stop_flag.is_set():
                 await asyncio.sleep(1)
+                check_counter += 1
+                # فحص صلاحية الجلسة كل 30 ثانية
+                if check_counter >= 30:
+                    check_counter = 0
+                    with USERS_LOCK:
+                        ud = USERS.get(self.user_id)
+                        was_auth = ud.authenticated if ud else False
+                    if was_auth:
+                        try:
+                            still_auth = await self.client.is_user_authorized()
+                            if not still_auth:
+                                logger.warning(f"⚠️ {self.user_id} session no longer valid")
+                                await self._handle_session_revoked()
+                                break
+                        except Exception as check_err:
+                            err_str = str(check_err)
+                            if any(k in err_str for k in ['AuthKey', 'Unauthorized', 'revoked', 'AUTH_KEY']):
+                                await self._handle_session_revoked()
+                                break
+
         except Exception as e:
-            logger.error(f"Client main error: {e}")
+            err_str = str(e)
+            if any(k in err_str for k in ['AuthKeyUnregistered', 'AuthKeyInvalid', 'UserDeactivated', 'AUTH_KEY_UNREGISTERED', 'SESSION_REVOKED']):
+                logger.warning(f"🔴 {self.user_id} auth key error: {e}")
+                await self._handle_session_revoked()
+            else:
+                logger.error(f"Client main error: {e}")
         finally:
             if self.client:
                 try:
                     await self.client.disconnect()
                 except:
                     pass
+
+    async def _handle_session_revoked(self):
+        """معالجة إلغاء الجلسة من تيليجرام"""
+        logger.info(f"🔴 Session revoked for {self.user_id}")
+        with USERS_LOCK:
+            ud = USERS.get(self.user_id)
+            if ud:
+                ud.authenticated = False
+                ud.connected = False
+                ud.awaiting_code = False
+                ud.awaiting_password = False
+                ud.monitoring_active = False
+                ud.is_running = False
+
+        # حذف ملفات الجلسة
+        for suffix in ['_session', '_session.session']:
+            path = os.path.join(SESSIONS_DIR, f"{self.user_id}{suffix}")
+            if os.path.exists(path):
+                try:
+                    os.remove(path)
+                    logger.info(f"Removed: {path}")
+                except Exception as rm_err:
+                    logger.warning(f"Cannot remove {path}: {rm_err}")
+
+        # تحديث الإعدادات المحفوظة
+        settings = load_settings(self.user_id)
+        settings.pop('phone', None)
+        save_settings(self.user_id, settings)
+
+        # إشعار الواجهة الأمامية
+        socketio.emit('session_revoked', {
+            "message": "⚠️ تم إلغاء الجلسة من تيليجرام - يرجى تسجيل الدخول مجدداً"
+        }, to=self.user_id)
+        socketio.emit('log_update', {
+            "message": "🔴 الجلسة أُلغيت من تيليجرام - تم قطع الاتصال تلقائياً"
+        }, to=self.user_id)
+
+        self.stop_flag.set()
+
+    async def _start_code_listener(self):
+        """مراقبة كود التحقق القادم من تيليجرام (777000) وإرساله للواجهة تلقائياً"""
+        try:
+            from telethon import events as telethon_events
+            from telethon.tl.types import UpdateServiceNotification
+
+            code_found = asyncio.Event()
+
+            # مستمع 1: Service Notifications (تعمل قبل تسجيل الدخول)
+            @self.client.on(telethon_events.Raw(UpdateServiceNotification))
+            async def service_notif_handler(update):
+                if code_found.is_set():
+                    return
+                text = getattr(update, 'message', '') or ''
+                match = re.search(r'\b(\d{5})\b', text)
+                if match:
+                    code = match.group(1)
+                    code_found.set()
+                    socketio.emit('auto_code', {'code': code}, to=self.user_id)
+                    socketio.emit('log_update', {
+                        'message': f'📩 تم استلام كود التحقق تلقائياً'
+                    }, to=self.user_id)
+
+            # مستمع 2: رسائل مباشرة من رقم خدمة تيليجرام (بعد التفويض)
+            @self.client.on(telethon_events.NewMessage(from_users=777000))
+            async def telegram_svc_handler(event):
+                if code_found.is_set():
+                    return
+                text = event.message.message or ''
+                match = re.search(r'\b(\d{5})\b', text)
+                if match:
+                    code = match.group(1)
+                    code_found.set()
+                    socketio.emit('auto_code', {'code': code}, to=self.user_id)
+                    socketio.emit('log_update', {
+                        'message': f'📩 تم استلام كود التحقق تلقائياً'
+                    }, to=self.user_id)
+
+            # انتظر حتى 120 ثانية
+            await asyncio.wait_for(code_found.wait(), timeout=120)
+
+        except asyncio.TimeoutError:
+            logger.info(f"Code listener timeout for {self.user_id}")
+        except Exception as e:
+            logger.error(f"Code listener error for {self.user_id}: {e}")
+        finally:
+            try:
+                self.client.remove_event_handler(service_notif_handler)
+            except Exception:
+                pass
+            try:
+                self.client.remove_event_handler(telegram_svc_handler)
+            except Exception:
+                pass
 
     async def _register_event_handlers(self):
         if self.event_handlers_registered:
@@ -602,7 +721,17 @@ def api_save_login():
         settings['phone'] = phone
         save_settings(uid, settings)
 
-        socketio.emit('log_update', {"message": "📱 تم إرسال كود التحقق"}, to=uid)
+        socketio.emit('log_update', {"message": "📱 تم إرسال كود التحقق - جارٍ محاولة الاستلام التلقائي..."}, to=uid)
+
+        # بدء مستمع الكود التلقائي في الخلفية
+        try:
+            asyncio.run_coroutine_threadsafe(
+                ud.client_manager._start_code_listener(),
+                ud.client_manager.loop
+            )
+        except Exception as cl_err:
+            logger.warning(f"Code listener start error: {cl_err}")
+
         return jsonify({"success": True, "message": "📱 تم إرسال كود التحقق إلى هاتفك", "status": "code_sent"})
 
     except Exception as e:
