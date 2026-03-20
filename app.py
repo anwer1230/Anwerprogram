@@ -1,6 +1,3 @@
-import eventlet
-eventlet.monkey_patch()
-
 import os
 import json
 import time
@@ -26,7 +23,7 @@ app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024
 socketio = SocketIO(
     app,
     cors_allowed_origins="*",
-    async_mode='eventlet',
+    async_mode='threading',
     ping_timeout=60,
     ping_interval=25,
     logger=False,
@@ -356,42 +353,103 @@ class TelegramClientManager:
 
             chat = await event.get_chat()
             chat_title = getattr(chat, 'title', None) or getattr(chat, 'first_name', 'مستخدم')
+            chat_username = getattr(chat, 'username', None)
+            chat_id = getattr(chat, 'id', None)
+
+            # بناء رابط المجموعة
+            if chat_username:
+                group_link = f"https://t.me/{chat_username}"
+            elif chat_id:
+                group_link = f"https://t.me/c/{str(chat_id).lstrip('-100')}"
+            else:
+                group_link = None
 
             with USERS_LOCK:
                 ud = USERS.get(self.user_id)
                 if not ud:
                     return
-                settings = ud.settings
                 monitoring = ud.monitoring_active
-                auto_replies = ud.auto_replies or settings.get('auto_replies', [])
+                auto_replies = list(ud.auto_replies or [])
+                # قراءة الإعدادات الحديثة من الذاكرة
+                current_settings = dict(ud.settings)
 
             msg_text = event.message.text
             msg_lower = msg_text.lower()
 
+            # وقت الرسالة من تيليجرام
+            msg_date = event.message.date
+            if msg_date:
+                try:
+                    from datetime import timezone
+                    msg_time_str = msg_date.astimezone().strftime('%Y-%m-%d %H:%M:%S')
+                except Exception:
+                    msg_time_str = msg_date.strftime('%Y-%m-%d %H:%M:%S')
+            else:
+                msg_time_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
             if monitoring:
-                watch_words = settings.get('watch_words', [])
+                watch_words = current_settings.get('watch_words', [])
+                # إعادة قراءة من الملف للتأكد من الكلمات الحديثة
+                if not watch_words:
+                    fresh = load_settings(self.user_id)
+                    watch_words = fresh.get('watch_words', [])
+
                 for kw in watch_words:
                     if kw and kw.lower() in msg_lower:
                         sender = await event.get_sender()
-                        sender_name = getattr(sender, 'first_name', '') or getattr(sender, 'username', '') or 'غير معروف'
+                        sender_id = getattr(sender, 'id', None)
+                        sender_first = getattr(sender, 'first_name', '') or ''
+                        sender_last = getattr(sender, 'last_name', '') or ''
+                        sender_username = getattr(sender, 'username', None)
+                        sender_name = (f"{sender_first} {sender_last}".strip()
+                                       or sender_username or str(sender_id) or 'غير معروف')
+
+                        # رابط المرسل
+                        if sender_username:
+                            sender_link = f"https://t.me/{sender_username}"
+                        elif sender_id:
+                            sender_link = f"tg://user?id={sender_id}"
+                        else:
+                            sender_link = None
+
                         alert = {
                             "keyword": kw,
                             "group": chat_title,
-                            "message": msg_text[:300],
+                            "group_link": group_link,
+                            "group_username": chat_username,
+                            "group_id": chat_id,
+                            "message": msg_text[:500],
+                            "full_message": msg_text,
                             "sender": sender_name,
-                            "timestamp": datetime.now().strftime('%H:%M:%S')
+                            "sender_id": sender_id,
+                            "sender_username": sender_username,
+                            "sender_link": sender_link,
+                            "timestamp": datetime.now().strftime('%H:%M:%S'),
+                            "message_time": msg_time_str,
+                            "message_id": event.message.id
                         }
+
                         with USERS_LOCK:
                             ud2 = USERS.get(self.user_id)
                             if ud2:
                                 ud2.stats['alerts'] = ud2.stats.get('alerts', 0) + 1
                                 socketio.emit('stats_update', dict(ud2.stats), to=self.user_id)
+
                         socketio.emit('new_alert', alert, to=self.user_id)
-                        socketio.emit('log_update', {"message": f"🚨 تنبيه: '{kw}' في [{chat_title}] من [{sender_name}]"}, to=self.user_id)
+                        socketio.emit('log_update', {
+                            "message": f"🚨 تنبيه: '{kw}' في [{chat_title}] من [{sender_name}]"
+                        }, to=self.user_id)
+
                         try:
-                            notif = f"🚨 تنبيه كلمة: {kw}\n📍 المجموعة: {chat_title}\n👤 المرسل: {sender_name}\n💬 الرسالة: {msg_text[:200]}"
+                            sender_ref = f"@{sender_username}" if sender_username else sender_name
+                            group_ref = f"@{chat_username}" if chat_username else chat_title
+                            notif = (f"🚨 تنبيه كلمة: {kw}\n"
+                                     f"📍 المجموعة: {group_ref}\n"
+                                     f"👤 المرسل: {sender_ref} (ID: {sender_id})\n"
+                                     f"⏰ الوقت: {msg_time_str}\n"
+                                     f"💬 الرسالة:\n{msg_text[:300]}")
                             await self.client.send_message('me', notif)
-                        except:
+                        except Exception:
                             pass
 
             for rule in auto_replies:
@@ -994,15 +1052,31 @@ def api_start_monitoring():
     if not ud.authenticated:
         return jsonify({"success": False, "message": "❌ يجب تسجيل الدخول أولاً"})
 
+    # تحديث الإعدادات من القرص للحصول على أحدث الكلمات
+    fresh_settings = load_settings(uid)
     with USERS_LOCK:
         ud.monitoring_active = True
         ud.is_running = True
+        ud.settings = fresh_settings  # ← تحديث الإعدادات في الذاكرة
 
-    settings = load_settings(uid)
-    watch_words = settings.get('watch_words', [])
-    socketio.emit('log_update', {"message": f"🚀 بدأت المراقبة - {len(watch_words)} كلمة"}, to=uid)
+    watch_words = fresh_settings.get('watch_words', [])
+
+    # التأكد من تسجيل معالجات الأحداث إذا لم تكن مسجّلة
+    if ud.client_manager and ud.client_manager.loop and not ud.client_manager.event_handlers_registered:
+        try:
+            asyncio.run_coroutine_threadsafe(
+                ud.client_manager._register_event_handlers(),
+                ud.client_manager.loop
+            )
+            logger.info(f"Re-registered event handlers for {uid}")
+        except Exception as reg_err:
+            logger.warning(f"Could not register handlers: {reg_err}")
+
+    socketio.emit('log_update', {
+        "message": f"🚀 بدأت المراقبة - {len(watch_words)} كلمة مراقبة: {', '.join(watch_words[:5])}"
+    }, to=uid)
     socketio.emit('monitoring_status', {"is_running": True, "monitoring_active": True}, to=uid)
-    return jsonify({"success": True, "message": "✅ تم تشغيل المراقبة"})
+    return jsonify({"success": True, "message": f"✅ تم تشغيل المراقبة لـ {len(watch_words)} كلمة"})
 
 
 @app.route("/api/stop_monitoring", methods=["POST"])

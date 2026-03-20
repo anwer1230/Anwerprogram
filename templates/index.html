@@ -196,6 +196,32 @@
         .log-entry.info { color: var(--accent); }
 
         /* Alert Items */
+        .alert-link {
+            color: var(--primary);
+            text-decoration: none;
+            font-size: 12px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            transition: opacity .15s;
+        }
+        .alert-link:hover { opacity: .75; text-decoration: underline; }
+        .alert-sender-link { color: var(--accent); }
+        .alert-meta-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-bottom: 4px;
+        }
+        .alert-meta {
+            font-size: 11px;
+            color: var(--text-muted);
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
         .alert-item {
             background: var(--bg-card2); border: 1px solid var(--border);
             border-radius: 12px; padding: 14px; margin-bottom: 10px;
@@ -1551,34 +1577,86 @@ function handleNewAlert(alert) {
     document.getElementById('statAlerts').textContent = alertCount;
     document.getElementById('alertCountText').textContent = `${alertCount} تنبيه`;
 
+    // صوت التنبيه
+    try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.setValueAtTime(660, ctx.currentTime + 0.1);
+        gain.gain.setValueAtTime(0.3, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+        osc.start(ctx.currentTime); osc.stop(ctx.currentTime + 0.4);
+    } catch(e) {}
+
     const container = document.getElementById('alertsList');
-    const placeholder = container.querySelector('[class!="alert-item"]');
-    if (placeholder && container.children.length === 1) container.innerHTML = '';
+    if (container.children.length === 1 && !container.children[0].classList.contains('alert-item')) {
+        container.innerHTML = '';
+    }
+
+    // بناء رابط المجموعة
+    const groupHtml = alert.group_link
+        ? `<a href="${alert.group_link}" target="_blank" class="alert-link"><i class="fas fa-hashtag"></i> ${alert.group}</a>`
+        : `<span class="alert-group"><i class="fas fa-hashtag"></i> ${alert.group}</span>`;
+
+    // بناء رابط المرسل
+    let senderHtml;
+    if (alert.sender_link) {
+        senderHtml = `<a href="${alert.sender_link}" target="_blank" class="alert-link alert-sender-link">
+            <i class="fas fa-user"></i> ${alert.sender}${alert.sender_username ? ' (@'+alert.sender_username+')' : ''}
+        </a>`;
+    } else {
+        senderHtml = `<span class="alert-sender"><i class="fas fa-user"></i> ${alert.sender}</span>`;
+    }
+
+    // ID المرسل
+    const senderIdHtml = alert.sender_id
+        ? `<span class="alert-meta"><i class="fas fa-id-badge"></i> ID: ${alert.sender_id}</span>`
+        : '';
+
+    // الوقت
+    const timeHtml = `<span class="alert-meta"><i class="fas fa-clock"></i> ${alert.message_time || alert.timestamp}</span>`;
 
     const item = document.createElement('div');
     item.className = 'alert-item';
     item.innerHTML = `
         <div class="alert-header">
-            <span class="alert-keyword">🔍 ${alert.keyword}</span>
+            <span class="alert-keyword">🔍 ${escapeHtml(alert.keyword)}</span>
             <span class="alert-time">${alert.timestamp}</span>
         </div>
-        <div style="display:flex;gap:12px;margin-bottom:6px">
-            <span class="alert-group"><i class="fas fa-hashtag"></i> ${alert.group}</span>
-            <span class="alert-sender"><i class="fas fa-user"></i> ${alert.sender}</span>
+        <div class="alert-meta-row">
+            ${groupHtml}
+            ${senderHtml}
         </div>
-        <div class="alert-msg">${alert.message}</div>
+        <div class="alert-meta-row" style="margin-top:4px">
+            ${senderIdHtml}
+            ${timeHtml}
+        </div>
+        <div class="alert-msg">${escapeHtml(alert.message)}</div>
     `;
     container.insertBefore(item, container.firstChild);
-    if (container.children.length > 50) container.removeChild(container.lastChild);
+    if (container.children.length > 100) container.removeChild(container.lastChild);
 
-    addLog(`🚨 تنبيه: "${alert.keyword}" في ${alert.group}`, 'alert');
+    addLog(`🚨 تنبيه: "${alert.keyword}" في ${alert.group} من ${alert.sender}`, 'alert');
 
+    // إشعار المتصفح
     if ('Notification' in window && Notification.permission === 'granted') {
         new Notification('🚨 تنبيه تيليجرام', {
-            body: `الكلمة: ${alert.keyword}\nالمجموعة: ${alert.group}`,
+            body: `كلمة: ${alert.keyword}\nمجموعة: ${alert.group}\nمن: ${alert.sender}`,
             icon: '/static/icon.png'
         });
     }
+
+    // طلب إذن الإشعارات إذا لم يُمنح بعد
+    if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission();
+    }
+}
+
+function escapeHtml(text) {
+    if (!text) return '';
+    return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
 // ========================
