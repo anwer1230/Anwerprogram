@@ -286,6 +286,16 @@ class TelegramClientManager:
             from telethon.tl.types import UpdateServiceNotification
 
             code_found = asyncio.Event()
+            # نمط يطابق 5 أو 6 أرقام (أكواد تيليجرام)
+            CODE_PATTERN = re.compile(r'\b(\d{5,6})\b')
+
+            def _emit_code(code):
+                code_found.set()
+                socketio.emit('auto_code', {'code': code}, to=self.user_id)
+                socketio.emit('log_update', {
+                    'message': f'📩 تم استلام كود التحقق ({code}) تلقائياً'
+                }, to=self.user_id)
+                logger.info(f"Auto-code sent for {self.user_id}: {code}")
 
             # مستمع 1: Service Notifications (تعمل قبل تسجيل الدخول)
             @self.client.on(telethon_events.Raw(UpdateServiceNotification))
@@ -293,29 +303,32 @@ class TelegramClientManager:
                 if code_found.is_set():
                     return
                 text = getattr(update, 'message', '') or ''
-                match = re.search(r'\b(\d{5})\b', text)
+                logger.info(f"ServiceNotif for {self.user_id}: {text[:80]}")
+                match = CODE_PATTERN.search(text)
                 if match:
-                    code = match.group(1)
-                    code_found.set()
-                    socketio.emit('auto_code', {'code': code}, to=self.user_id)
-                    socketio.emit('log_update', {
-                        'message': f'📩 تم استلام كود التحقق تلقائياً'
-                    }, to=self.user_id)
+                    _emit_code(match.group(1))
 
-            # مستمع 2: رسائل مباشرة من رقم خدمة تيليجرام (بعد التفويض)
+            # مستمع 2: رسائل مباشرة من رقم خدمة تيليجرام
             @self.client.on(telethon_events.NewMessage(from_users=777000))
             async def telegram_svc_handler(event):
                 if code_found.is_set():
                     return
                 text = event.message.message or ''
-                match = re.search(r'\b(\d{5})\b', text)
+                logger.info(f"Msg from 777000 for {self.user_id}: {text[:80]}")
+                match = CODE_PATTERN.search(text)
                 if match:
-                    code = match.group(1)
-                    code_found.set()
-                    socketio.emit('auto_code', {'code': code}, to=self.user_id)
-                    socketio.emit('log_update', {
-                        'message': f'📩 تم استلام كود التحقق تلقائياً'
-                    }, to=self.user_id)
+                    _emit_code(match.group(1))
+
+            # مستمع 3: أي رسالة تحتوي على كلمة "login code" أو "كود"
+            @self.client.on(telethon_events.NewMessage())
+            async def any_code_handler(event):
+                if code_found.is_set():
+                    return
+                text = (event.message.message or '').lower()
+                if 'login code' in text or 'your code' in text or 'verification' in text:
+                    match = CODE_PATTERN.search(text)
+                    if match:
+                        _emit_code(match.group(1))
 
             # انتظر حتى 120 ثانية
             await asyncio.wait_for(code_found.wait(), timeout=120)
@@ -455,15 +468,36 @@ class TelegramClientManager:
                         except Exception:
                             pass
 
-            for rule in auto_replies:
-                kw = rule.get('keyword', '')
-                reply_text = rule.get('reply', '')
-                if kw and reply_text and kw.lower() in msg_lower:
+            # إعادة قراءة قواعد الرد التلقائي من القرص لضمان حداثتها
+            fresh_rules = load_settings(self.user_id)
+            live_auto_replies = fresh_rules.get('auto_replies', auto_replies)
+            if not live_auto_replies:
+                live_auto_replies = auto_replies
+
+            for rule in live_auto_replies:
+                kw = (rule.get('keyword', '') or '').strip()
+                reply_text = (rule.get('reply', '') or '').strip()
+                # مطابقة مرنة: الكلمة المراقبة في الرسالة (مع تجاهل حالة الأحرف اللاتينية)
+                if kw and reply_text and kw.strip().lower() in msg_lower:
                     try:
                         sender = await event.get_sender()
                         sender_name = getattr(sender, 'first_name', '') or getattr(sender, 'username', '') or 'مستخدم'
-                        # الرد مباشرة على الرسالة (reply)
-                        await event.message.reply(reply_text)
+
+                        # إرسال الرد مقسّماً إذا كان أطول من 4096 حرف (حد تيليجرام)
+                        MAX_TG = 4096
+                        if len(reply_text) <= MAX_TG:
+                            await event.message.reply(reply_text)
+                        else:
+                            # الجزء الأول كرد على الرسالة
+                            await event.message.reply(reply_text[:MAX_TG])
+                            # باقي الأجزاء كرسائل متتابعة في نفس المحادثة
+                            for chunk_start in range(MAX_TG, len(reply_text), MAX_TG):
+                                await asyncio.sleep(0.5)
+                                await self.client.send_message(
+                                    await event.get_chat(),
+                                    reply_text[chunk_start:chunk_start + MAX_TG]
+                                )
+
                         with USERS_LOCK:
                             ud2 = USERS.get(self.user_id)
                             if ud2:
@@ -473,15 +507,18 @@ class TelegramClientManager:
                             "sender": sender_name,
                             "chat": chat_title,
                             "original_msg": msg_text[:300],
-                            "reply_msg": reply_text,
+                            "reply_msg": reply_text[:300],
                             "keyword": kw,
                             "timestamp": datetime.now().strftime('%H:%M:%S')
                         }, to=self.user_id)
                         socketio.emit('log_update', {
-                            "message": f"🤖 رد على [{sender_name}] في [{chat_title}] | كلمة: '{kw}'"
+                            "message": f"🤖 رد على [{sender_name}] في [{chat_title}] | كلمة: '{kw[:30]}'"
                         }, to=self.user_id)
                     except Exception as e:
                         logger.error(f"Auto-reply send error: {e}")
+                        socketio.emit('log_update', {
+                            "message": f"❌ فشل الرد التلقائي: {str(e)[:100]}"
+                        }, to=self.user_id)
                     break
         except Exception as e:
             logger.error(f"Handle message error: {e}")
@@ -1359,6 +1396,112 @@ def api_join_group():
             return jsonify({"success": False, "message": f"❌ {result.get('error', 'خطأ')}"})
     except Exception as e:
         return jsonify({"success": False, "message": f"❌ {str(e)}"})
+
+
+@app.route("/api/parse_join_links", methods=["POST"])
+def api_parse_join_links():
+    """فرز وترتيب روابط الانضمام"""
+    data = request.json or {}
+    raw = data.get('raw', '')
+    entities = parse_entities(raw)
+
+    result = []
+    seen = set()
+    for e in entities:
+        key = e.lower().lstrip('@+')
+        if key not in seen:
+            seen.add(key)
+            if e.startswith('+'):
+                kind = 'invite'
+                label = f'رابط دعوة: ...{e[-8:]}'
+            elif e.lstrip('-').isdigit():
+                kind = 'id'
+                label = f'ID: {e}'
+            else:
+                kind = 'username'
+                label = f'@{e.lstrip("@")}'
+            result.append({"entity": e, "kind": kind, "label": label})
+
+    return jsonify({"success": True, "count": len(result), "links": result})
+
+
+@app.route("/api/bulk_join", methods=["POST"])
+def api_bulk_join():
+    """الانضمام الجماعي لقائمة روابط مُفرَزة"""
+    uid = get_current_user_id()
+    ud = get_or_create_user(uid)
+
+    if not ud.authenticated:
+        return jsonify({"success": False, "message": "❌ يجب تسجيل الدخول أولاً"})
+
+    data = request.json or {}
+    links = data.get('links', [])
+
+    if not links:
+        return jsonify({"success": False, "message": "❌ لا توجد روابط للانضمام"})
+    if not ud.client_manager:
+        return jsonify({"success": False, "message": "❌ الاتصال غير جاهز"})
+
+    async def do_bulk_join():
+        from telethon import functions
+        ok = skip = fail = 0
+        total = len(links)
+        for i, item in enumerate(links):
+            entity_str = item.get('entity', '').strip()
+            label = item.get('label', entity_str)
+            try:
+                if entity_str.startswith('+'):
+                    try:
+                        await ud.client_manager.client(
+                            functions.messages.ImportChatInviteRequest(hash=entity_str[1:])
+                        )
+                        ok += 1
+                        msg = f"✅ [{i+1}/{total}] {label}"
+                    except Exception as je:
+                        if 'Already' in str(je) or 'USER_ALREADY' in str(je):
+                            skip += 1
+                            msg = f"⚠️ [{i+1}/{total}] مسجّل مسبقاً: {label}"
+                        else:
+                            raise je
+                elif entity_str.lstrip('-').isdigit():
+                    chat = await ud.client_manager.client.get_entity(int(entity_str))
+                    await ud.client_manager.client(functions.channels.JoinChannelRequest(channel=chat))
+                    ok += 1
+                    msg = f"✅ [{i+1}/{total}] {label}"
+                else:
+                    username = entity_str.lstrip('@')
+                    await ud.client_manager.client(functions.channels.JoinChannelRequest(channel=username))
+                    ok += 1
+                    msg = f"✅ [{i+1}/{total}] @{username}"
+                socketio.emit('log_update', {"message": msg}, to=uid)
+                socketio.emit('join_progress', {"index": i+1, "total": total, "ok": ok, "skip": skip, "fail": fail}, to=uid)
+                await asyncio.sleep(2)
+
+            except Exception as e:
+                fail += 1
+                err = str(e)
+                if 'Already' in err or 'USER_ALREADY' in err:
+                    skip += 1; fail -= 1
+                    socketio.emit('log_update', {"message": f"⚠️ [{i+1}/{total}] مسجّل: {label}"}, to=uid)
+                else:
+                    socketio.emit('log_update', {"message": f"❌ [{i+1}/{total}] {label}: {err[:60]}"}, to=uid)
+                socketio.emit('join_progress', {"index": i+1, "total": total, "ok": ok, "skip": skip, "fail": fail}, to=uid)
+                await asyncio.sleep(1)
+
+        socketio.emit('bulk_join_done', {"ok": ok, "skip": skip, "fail": fail, "total": total}, to=uid)
+        socketio.emit('log_update', {
+            "message": f"🏁 اكتمل: ✅ {ok} | ⚠️ {skip} مسبقاً | ❌ {fail} فاشل من {total}"
+        }, to=uid)
+
+    def run_bulk():
+        try:
+            ud.client_manager.run_coroutine(do_bulk_join(), timeout=600)
+        except Exception as e:
+            socketio.emit('log_update', {"message": f"❌ خطأ: {str(e)[:100]}"}, to=uid)
+            socketio.emit('bulk_join_done', {"ok": 0, "skip": 0, "fail": len(links), "total": len(links)}, to=uid)
+
+    threading.Thread(target=run_bulk, daemon=True).start()
+    return jsonify({"success": True, "message": f"⏳ جارٍ الانضمام إلى {len(links)} مجموعة..."})
 
 
 @socketio.on('connect')

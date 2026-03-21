@@ -524,9 +524,9 @@
             </div>
             <div class="form-group">
                 <label class="form-label">كود التحقق</label>
-                <input type="text" class="form-input" id="verifyCode" placeholder="أدخل الكود المؤلف من 5 أرقام" maxlength="5" style="font-size:20px;text-align:center;letter-spacing:8px;transition:all .3s">
+                <input type="text" class="form-input" id="verifyCode" placeholder="أدخل الكود (5-6 أرقام)" maxlength="6" style="font-size:20px;text-align:center;letter-spacing:8px;transition:all .3s" inputmode="numeric">
             </div>
-            <button class="btn btn-success btn-lg" onclick="verifyCode(event)">
+            <button id="btnVerifyCode" class="btn btn-success btn-lg" onclick="verifyCode(event)">
                 <i class="fas fa-check"></i> تحقق من الكود
             </button>
             <button class="btn btn-secondary btn-lg" onclick="backToPhone()" style="margin-top:8px">
@@ -844,15 +844,56 @@
         <div class="card">
             <div class="card-header">
                 <div class="card-icon" style="background:rgba(88,101,242,.15);color:var(--primary)"><i class="fas fa-link"></i></div>
-                <div><h3>الانضمام للمجموعات</h3><p>انضم بسرعة عبر رابط دعوة أو معرف</p></div>
+                <div><h3>الانضمام للمجموعات</h3><p>ألصق الروابط وسيفرزها النظام تلقائياً ثم ينضم</p></div>
             </div>
 
+            <!-- الإدخال الجماعي -->
             <div class="form-group">
-                <label class="form-label">رابط الانضمام أو معرف المجموعة</label>
+                <label class="form-label"><i class="fas fa-paste" style="color:var(--accent)"></i> ألصق الروابط هنا (بأي تنسيق — رابط، يوزر، ID)</label>
+                <textarea class="form-input" id="joinRawInput" rows="5"
+                    placeholder="ألصق أي شيء هنا، مثلاً:&#10;https://t.me/+Abc123&#10;@mygroup&#10;t.me/channel1&#10;-1001234567890"
+                    style="resize:vertical;font-family:monospace;font-size:13px"></textarea>
+            </div>
+
+            <div style="display:flex;gap:8px;margin-bottom:16px">
+                <button class="btn btn-primary" onclick="parseJoinLinks()" style="flex:1">
+                    <i class="fas fa-filter"></i> فرز الروابط وعرضها
+                </button>
+                <button class="btn btn-secondary" onclick="clearJoinInput()">
+                    <i class="fas fa-times"></i> مسح
+                </button>
+            </div>
+
+            <!-- نتائج الفرز -->
+            <div id="joinParsedSection" style="display:none">
+                <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+                    <span id="joinParsedCount" style="font-weight:700;color:var(--accent);font-size:15px"></span>
+                    <span style="font-size:12px;color:var(--text-muted)">مجموعة جاهزة للانضمام</span>
+                    <button class="btn btn-secondary btn-sm" onclick="document.getElementById('joinParsedSection').style.display='none'">إخفاء</button>
+                </div>
+                <div id="joinParsedList" style="max-height:200px;overflow-y:auto;background:var(--bg-input);border-radius:10px;padding:10px;margin-bottom:12px"></div>
+                <div id="joinProgressBar" style="display:none;margin-bottom:12px">
+                    <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+                        <span id="joinProgressText">جارٍ الانضمام...</span>
+                        <span id="joinProgressStats" style="color:var(--accent)"></span>
+                    </div>
+                    <div style="background:var(--bg-card2);border-radius:6px;height:8px;overflow:hidden">
+                        <div id="joinProgressFill" style="height:100%;background:linear-gradient(90deg,var(--primary),var(--accent));width:0%;transition:width .3s;border-radius:6px"></div>
+                    </div>
+                </div>
+                <button id="startBulkJoinBtn" class="btn btn-primary btn-lg" onclick="startBulkJoin()" style="width:100%;font-weight:700">
+                    <i class="fas fa-rocket"></i> ابدأ الانضمام للجميع
+                </button>
+                <div id="bulkJoinDone" style="display:none;margin-top:10px"></div>
+            </div>
+
+            <!-- انضمام فردي سريع -->
+            <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:16px">
+                <label class="form-label" style="color:var(--text-muted)">أو انضمام فردي سريع</label>
                 <div style="display:flex;gap:8px">
                     <input class="form-input" id="joinGroupLink" placeholder="https://t.me/+xxxx أو @groupname" style="flex:1">
-                    <button class="btn btn-primary" onclick="joinGroup()">
-                        <i class="fas fa-sign-in-alt"></i> انضمام
+                    <button class="btn btn-secondary" onclick="joinGroup()">
+                        <i class="fas fa-sign-in-alt"></i> انضم
                     </button>
                 </div>
             </div>
@@ -1044,9 +1085,9 @@ function initSocket() {
             addLog('📩 تم استلام كود التحقق تلقائياً - يتم التحقق...', 'success');
             // تحقق تلقائي بعد 1.5 ثانية
             setTimeout(() => {
-                const verifyBtn = document.querySelector('#loginStep2 .btn-success');
-                if (verifyBtn && !verifyBtn.disabled && codeInput.value.length === 5) {
-                    verifyBtn.click();
+                const vBtn = document.getElementById('btnVerifyCode') || document.querySelector('#loginStep2 button.btn-success');
+                if (vBtn && !vBtn.disabled && codeInput.value.length >= 5) {
+                    vBtn.click();
                 }
                 // إعادة اللون الطبيعي
                 codeInput.style.borderColor = '';
@@ -1719,6 +1760,75 @@ async function joinGroup() {
 }
 
 // ========================
+// Bulk Join Groups
+// ========================
+let parsedJoinLinks = [];
+
+function clearJoinInput() {
+    document.getElementById('joinRawInput').value = '';
+    document.getElementById('joinParsedSection').style.display = 'none';
+    parsedJoinLinks = [];
+}
+
+async function parseJoinLinks() {
+    const raw = document.getElementById('joinRawInput').value.trim();
+    if (!raw) { showToast('ألصق الروابط أولاً', 'error'); return; }
+
+    const resp = await fetch('/api/parse_join_links', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ raw })
+    });
+    const data = await resp.json();
+    if (!data.success || !data.links || data.links.length === 0) {
+        showToast('لم يتم العثور على روابط صالحة', 'error');
+        return;
+    }
+    parsedJoinLinks = data.links;
+    document.getElementById('joinParsedCount').textContent = `${data.count} مجموعة`;
+    const listEl = document.getElementById('joinParsedList');
+    listEl.innerHTML = parsedJoinLinks.map((l, i) => {
+        const icon = l.kind === 'invite' ? '🔒' : l.kind === 'id' ? '🆔' : '👥';
+        return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">
+            <span>${icon}</span>
+            <span style="flex:1;color:var(--text-main)">${l.label}</span>
+            <span style="font-size:11px;color:var(--text-muted)">${l.kind}</span>
+        </div>`;
+    }).join('');
+    document.getElementById('joinProgressBar').style.display = 'none';
+    document.getElementById('bulkJoinDone').style.display = 'none';
+    document.getElementById('startBulkJoinBtn').disabled = false;
+    document.getElementById('startBulkJoinBtn').innerHTML = '<i class="fas fa-rocket"></i> ابدأ الانضمام للجميع';
+    document.getElementById('joinParsedSection').style.display = 'block';
+    showToast(`✅ تم فرز ${data.count} مجموعة`, 'success');
+}
+
+async function startBulkJoin() {
+    if (!isConnected) { showToast('يجب تسجيل الدخول أولاً', 'error'); return; }
+    if (!parsedJoinLinks.length) { showToast('لا توجد روابط', 'error'); return; }
+
+    document.getElementById('startBulkJoinBtn').disabled = true;
+    document.getElementById('startBulkJoinBtn').innerHTML = '<i class="fas fa-spinner fa-spin"></i> جارٍ الانضمام...';
+    document.getElementById('joinProgressBar').style.display = 'block';
+    document.getElementById('joinProgressFill').style.width = '0%';
+    document.getElementById('joinProgressText').textContent = 'جارٍ الانضمام...';
+    document.getElementById('joinProgressStats').textContent = `0 / ${parsedJoinLinks.length}`;
+    document.getElementById('bulkJoinDone').style.display = 'none';
+
+    const resp = await fetch('/api/bulk_join', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ links: parsedJoinLinks })
+    });
+    const data = await resp.json();
+    showToast(data.message, data.success ? 'success' : 'error');
+    if (!data.success) {
+        document.getElementById('startBulkJoinBtn').disabled = false;
+        document.getElementById('startBulkJoinBtn').innerHTML = '<i class="fas fa-rocket"></i> ابدأ الانضمام للجميع';
+    }
+}
+
+// ========================
 // Alerts
 // ========================
 function handleNewAlert(alert) {
@@ -2008,6 +2118,41 @@ function initBatchSocketEvents() {
         sentBatches = sentBatches.filter(x => x.id !== data.batch_id);
         renderBatches();
         showToast(`🗑️ تم حذف ${data.ok} رسالة${data.fail > 0 ? ` (${data.fail} فشل)` : ''}`, data.fail > 0 ? 'warning' : 'success');
+    });
+
+    // مستمعات الانضمام الجماعي
+    socket.on('join_progress', (data) => {
+        const total = data.total || parsedJoinLinks.length || 1;
+        const pct = Math.round((data.index / total) * 100);
+        const fill = document.getElementById('joinProgressFill');
+        const txt = document.getElementById('joinProgressText');
+        const stats = document.getElementById('joinProgressStats');
+        if (fill) fill.style.width = pct + '%';
+        if (txt) txt.textContent = `جارٍ الانضمام (${data.index}/${total})...`;
+        if (stats) stats.textContent = `✅${data.ok} ⚠️${data.skip} ❌${data.fail}`;
+    });
+
+    socket.on('bulk_join_done', (data) => {
+        const doneEl = document.getElementById('bulkJoinDone');
+        const fill = document.getElementById('joinProgressFill');
+        if (fill) fill.style.width = '100%';
+        if (doneEl) {
+            doneEl.style.display = 'block';
+            doneEl.innerHTML = `<div style="background:rgba(59,165,92,.1);border:1px solid var(--success);border-radius:10px;padding:14px;text-align:center">
+                <div style="font-size:24px;margin-bottom:6px">🏁</div>
+                <div style="font-weight:700;font-size:15px;color:var(--success)">اكتمل الانضمام!</div>
+                <div style="margin-top:8px;font-size:13px;display:flex;justify-content:center;gap:20px">
+                    <span>✅ ${data.ok} ناجح</span>
+                    <span>⚠️ ${data.skip} مسجّل</span>
+                    <span style="color:var(--danger)">❌ ${data.fail} فاشل</span>
+                </div>
+            </div>`;
+        }
+        const btn = document.getElementById('startBulkJoinBtn');
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-rocket"></i> ابدأ مجدداً';
+        }
     });
 }
 
