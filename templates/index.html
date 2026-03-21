@@ -416,45 +416,70 @@
 </div>
 
 <!-- Install Modal -->
-<div id="installModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;align-items:center;justify-content:center">
-    <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:18px;padding:28px;max-width:480px;width:90%;max-height:90vh;overflow-y:auto;direction:rtl">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px">
-            <h3 style="font-size:18px;font-weight:700"><i class="fas fa-mobile-alt" style="color:#25d366"></i> تثبيت التطبيق على الجوال</h3>
-            <button onclick="document.getElementById('installModal').style.display='none'" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer">✕</button>
+<div id="installModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:9999;align-items:center;justify-content:center;padding:16px">
+    <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:20px;padding:24px;max-width:500px;width:100%;max-height:90vh;overflow-y:auto;direction:rtl">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px">
+            <h3 style="font-size:17px;font-weight:700"><i class="fas fa-mobile-alt" style="color:var(--accent)"></i> تثبيت كتطبيق جوال حقيقي</h3>
+            <button onclick="document.getElementById('installModal').style.display='none'" style="background:none;border:none;color:var(--text-muted);font-size:22px;cursor:pointer;line-height:1">✕</button>
         </div>
 
-        <div style="background:rgba(37,211,102,.1);border:1px solid rgba(37,211,102,.3);border-radius:12px;padding:14px;margin-bottom:16px;font-size:13px">
-            <i class="fas fa-info-circle" style="color:#25d366"></i>
-            <strong> تطبيق ويب تقدمي (PWA)</strong> — يمكنك تثبيته على هاتفك ليعمل مثل أي تطبيق جوال
+        <!-- زر التثبيت الفوري — يظهر فقط على Android Chrome عند توفر الـ prompt -->
+        <div id="installPromptSection" style="display:none;margin-bottom:16px">
+            <div style="background:rgba(0,212,170,.1);border:2px solid var(--accent);border-radius:14px;padding:16px;text-align:center">
+                <div style="font-size:28px;margin-bottom:8px">🎉</div>
+                <div style="font-weight:700;font-size:15px;margin-bottom:6px">جهازك يدعم التثبيت التلقائي!</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px">سيُثبَّت كتطبيق مستقل في قائمة التطبيقات — مثل واتساب وتيليجرام تماماً</div>
+                <button id="installBtn" onclick="triggerInstall()" style="width:100%;background:linear-gradient(135deg,#1e3c78,var(--accent));color:#fff;border:none;border-radius:12px;padding:14px;font-size:15px;font-weight:700;cursor:pointer">
+                    <i class="fas fa-download"></i> ثبّت التطبيق الآن
+                </button>
+            </div>
         </div>
 
-        <div style="margin-bottom:16px">
-            <h4 style="margin-bottom:10px;color:var(--accent)">📱 Android (Chrome):</h4>
-            <ol style="font-size:13px;line-height:2;padding-right:20px;color:var(--text-muted)">
-                <li>افتح الرابط في متصفح <strong style="color:var(--text)">Chrome</strong></li>
-                <li>اضغط على القائمة <strong style="color:var(--text)">⋮</strong> (ثلاث نقاط)</li>
-                <li>اختر <strong style="color:var(--accent)">"إضافة إلى الشاشة الرئيسية"</strong></li>
-                <li>اضغط <strong style="color:var(--text)">إضافة</strong> — سيظهر التطبيق على هاتفك مباشرة!</li>
+        <div style="font-size:12px;color:var(--text-muted);background:rgba(250,168,26,.06);border:1px solid rgba(250,168,26,.2);border-radius:10px;padding:10px;margin-bottom:14px">
+            <i class="fas fa-lightbulb" style="color:var(--warning)"></i>
+            <strong style="color:var(--warning)"> مهم:</strong> لكي يُثبَّت كتطبيق حقيقي يجب فتح <strong>الرابط المنشور</strong> على الإنترنت (Render) وليس localhost، لأن التثبيت الحقيقي يتطلب HTTPS
+        </div>
+
+        <!-- Android -->
+        <div style="background:var(--bg-card2);border-radius:12px;padding:14px;margin-bottom:12px">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+                <span style="font-size:20px">🤖</span>
+                <strong style="font-size:14px">Android — Chrome</strong>
+                <span style="font-size:11px;background:rgba(59,165,92,.15);color:#3ba55c;border-radius:6px;padding:1px 7px">الأفضل</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:7px;font-size:12px">
+                <div style="background:rgba(237,66,69,.08);border:1px solid rgba(237,66,69,.2);border-radius:8px;padding:9px">
+                    <i class="fas fa-times-circle" style="color:var(--danger)"></i>
+                    <strong> لا تستخدم:</strong> "إضافة إلى الشاشة الرئيسية" من القائمة ⋮ — هذا <u>اختصار</u> فقط وليس تطبيقاً
+                </div>
+                <div style="background:rgba(59,165,92,.08);border:1px solid rgba(59,165,92,.2);border-radius:8px;padding:9px">
+                    <i class="fas fa-check-circle" style="color:#3ba55c"></i>
+                    <strong> استخدم بدلاً عنه:</strong> الشريط الأزرق أسفل الشاشة ← زر <strong>"تثبيت"</strong>، أو من قائمة ⋮ ← <strong>"تثبيت التطبيق"</strong> (غير إضافة للشاشة)
+                </div>
+                <div style="background:var(--bg-input);border-radius:6px;padding:7px;color:var(--text-muted)">
+                    💡 عند التثبيت الصحيح: يظهر في قائمة <strong>جميع التطبيقات</strong> مثل واتساب تماماً، ويفتح بدون متصفح
+                </div>
+            </div>
+        </div>
+
+        <!-- iPhone -->
+        <div style="background:var(--bg-card2);border-radius:12px;padding:14px;margin-bottom:16px">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+                <span style="font-size:20px">🍎</span>
+                <strong style="font-size:14px">iPhone — Safari</strong>
+            </div>
+            <ol style="font-size:12px;line-height:2.2;padding-right:18px;color:var(--text-muted);margin:0">
+                <li>افتح الرابط في <strong style="color:var(--text)">Safari</strong> (ليس Chrome أو غيره)</li>
+                <li>اضغط زر المشاركة <i class="fas fa-share-square"></i> في الأسفل</li>
+                <li>مرر للأسفل واختر <strong style="color:var(--text)">"إضافة إلى الشاشة الرئيسية"</strong></li>
+                <li>✅ يفتح بدون شريط Safari — مثل تطبيق عادي</li>
             </ol>
         </div>
 
-        <div style="margin-bottom:20px">
-            <h4 style="margin-bottom:10px;color:var(--primary)">🍎 iPhone (Safari):</h4>
-            <ol style="font-size:13px;line-height:2;padding-right:20px;color:var(--text-muted)">
-                <li>افتح الرابط في متصفح <strong style="color:var(--text)">Safari</strong></li>
-                <li>اضغط على زر <strong style="color:var(--text)">المشاركة</strong> <i class="fas fa-share-square"></i></li>
-                <li>اختر <strong style="color:var(--primary)">"إضافة إلى الشاشة الرئيسية"</strong></li>
-            </ol>
-        </div>
-
-        <div style="background:var(--bg-input);border-radius:10px;padding:12px;font-size:12px;color:var(--text-muted);margin-bottom:16px;word-break:break-all">
+        <div style="background:var(--bg-input);border-radius:10px;padding:10px;font-size:11px;color:var(--text-muted);word-break:break-all">
             <i class="fas fa-link" style="color:var(--accent)"></i> رابط التطبيق:
             <span id="appUrlDisplay" style="color:var(--text);font-weight:600"></span>
         </div>
-
-        <button id="installBtn" onclick="triggerInstall()" style="width:100%;background:linear-gradient(135deg,var(--primary),var(--accent));color:#fff;border:none;border-radius:12px;padding:12px;font-size:15px;font-weight:700;cursor:pointer;display:none">
-            <i class="fas fa-download"></i> تثبيت الآن (Android Chrome)
-        </button>
     </div>
 </div>
 
@@ -578,6 +603,7 @@
         <button class="tab-btn" onclick="showTab('tab-autoreply', event)"><i class="fas fa-reply"></i> رد تلقائي</button>
         <button class="tab-btn" onclick="showTab('tab-groups', event)"><i class="fas fa-link"></i> الانضمام</button>
         <button class="tab-btn" onclick="showTab('tab-logs', event)"><i class="fas fa-terminal"></i> السجل</button>
+        <button class="tab-btn" onclick="showTab('tab-msgs', event)" id="tabMsgsBtn"><i class="fas fa-history"></i> رسائلي <span id="batchBadge" style="display:none;background:#ed4245;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-right:4px">0</span></button>
     </div>
 
     <!-- Tab: Login -->
@@ -848,6 +874,59 @@
             <div class="log-box" id="logBox"></div>
         </div>
     </div>
+
+    <!-- Tab: رسائلي المُرسلة -->
+    <div id="tab-msgs" class="tab-content">
+        <div class="card">
+            <div class="card-header">
+                <div class="card-icon" style="background:rgba(0,212,170,.15);color:var(--accent)"><i class="fas fa-history"></i></div>
+                <div>
+                    <h3>رسائلي المُرسلة في هذه الجلسة</h3>
+                    <p>تعديل أو حذف الرسائل التي أرسلتها لجميع المجموعات دفعةً واحدة</p>
+                </div>
+                <button class="btn btn-secondary btn-sm" onclick="loadSentBatches()" style="margin-right:auto">
+                    <i class="fas fa-sync"></i> تحديث
+                </button>
+            </div>
+
+            <div style="background:rgba(250,168,26,.08);border:1px solid rgba(250,168,26,.25);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:13px;color:var(--warning)">
+                <i class="fas fa-info-circle"></i>
+                <strong>كيف تعمل؟</strong> — بعد كل إرسال جماعي يُحفظ هنا تلقائياً. اضغط ✏️ لتعديل نص الرسالة في جميع المجموعات فوراً، أو 🗑️ لحذفها منها كلها.
+            </div>
+
+            <div id="batchListContainer">
+                <div style="text-align:center;padding:40px;color:var(--text-muted)">
+                    <i class="fas fa-inbox" style="font-size:36px;margin-bottom:12px;display:block;opacity:.4"></i>
+                    <div>لا توجد رسائل مُرسلة في هذه الجلسة بعد</div>
+                    <div style="font-size:12px;margin-top:6px">الرسائل التي ترسلها جماعياً ستظهر هنا</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- مودال تعديل الرسالة -->
+    <div id="editBatchModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:9999;align-items:center;justify-content:center">
+        <div style="background:var(--bg-card);border:1px solid var(--border);border-radius:18px;padding:24px;max-width:520px;width:92%;direction:rtl">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+                <h3 style="font-size:16px;font-weight:700"><i class="fas fa-edit" style="color:var(--accent)"></i> تعديل الرسالة في جميع المجموعات</h3>
+                <button onclick="closeEditModal()" style="background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer">✕</button>
+            </div>
+            <div style="background:rgba(250,168,26,.08);border:1px solid rgba(250,168,26,.2);border-radius:8px;padding:10px;font-size:12px;color:var(--warning);margin-bottom:14px">
+                <i class="fas fa-exclamation-triangle"></i> سيتم تعديل الرسالة <strong>فعلياً</strong> في تيليجرام داخل جميع المجموعات التي أُرسلت إليها
+            </div>
+            <input type="hidden" id="editBatchId">
+            <textarea id="editBatchText" style="width:100%;background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:12px;font-size:14px;font-family:inherit;resize:vertical;min-height:120px;box-sizing:border-box" placeholder="أدخل النص الجديد للرسالة..."></textarea>
+            <div style="margin-top:4px;font-size:11px;color:var(--text-muted)">
+                سيُرسَل هذا النص بديلاً عن النص القديم في جميع المجموعات
+            </div>
+            <div style="display:flex;gap:10px;margin-top:16px">
+                <button onclick="confirmEditBatch()" class="btn btn-primary" style="flex:1;font-weight:700">
+                    <i class="fas fa-check"></i> تعديل الآن في جميع المجموعات
+                </button>
+                <button onclick="closeEditModal()" class="btn btn-secondary">إلغاء</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script>
@@ -868,12 +947,10 @@ let deferredInstallPrompt = null;
 window.addEventListener('beforeinstallprompt', e => {
     e.preventDefault();
     deferredInstallPrompt = e;
-    const btn = document.getElementById('installBtn');
-    if (btn) {
-        btn.style.display = 'block';
-        btn.innerHTML = '<i class="fas fa-download"></i> تثبيت التطبيق الآن — Android Chrome';
-    }
-    // إظهار شريط التنبيه تلقائياً
+    // إظهار قسم التثبيت الفوري داخل المودال
+    const section = document.getElementById('installPromptSection');
+    if (section) section.style.display = 'block';
+    // إظهار شريط التنبيه أسفل الشاشة تلقائياً
     const bar = document.getElementById('pwaInstallBar');
     if (bar) bar.style.display = 'flex';
 });
@@ -1760,9 +1837,180 @@ function showToast(message, type = 'info') {
     setTimeout(() => toast.remove(), 4000);
 }
 
-// ========================
-// Init
-// ========================
+// ════════════════════════════════════════════
+//  إدارة الرسائل المُرسلة جماعياً
+// ════════════════════════════════════════════
+let sentBatches = [];  // سجل محلي في المتصفح
+
+function updateBatchBadge() {
+    const badge = document.getElementById('batchBadge');
+    if (!badge) return;
+    if (sentBatches.length > 0) {
+        badge.style.display = 'inline';
+        badge.textContent = sentBatches.length;
+    } else {
+        badge.style.display = 'none';
+    }
+}
+
+function renderBatches() {
+    const container = document.getElementById('batchListContainer');
+    if (!container) return;
+
+    if (sentBatches.length === 0) {
+        container.innerHTML = `
+            <div style="text-align:center;padding:40px;color:var(--text-muted)">
+                <i class="fas fa-inbox" style="font-size:36px;margin-bottom:12px;display:block;opacity:.4"></i>
+                <div>لا توجد رسائل مُرسلة في هذه الجلسة بعد</div>
+                <div style="font-size:12px;margin-top:6px">الرسائل التي ترسلها جماعياً ستظهر هنا</div>
+            </div>`;
+        updateBatchBadge();
+        return;
+    }
+
+    const html = sentBatches.map((b, idx) => {
+        const isEdited = !!b.edited_at;
+        const groupNames = (b.groups || []).slice(0, 5).map(g =>
+            `<span style="background:var(--bg-card2);border:1px solid var(--border);border-radius:6px;padding:2px 8px;font-size:11px;white-space:nowrap">${g.title || g.username || '؟'}</span>`
+        ).join(' ');
+        const moreGroups = (b.groups || []).length > 5 ? `<span style="font-size:11px;color:var(--text-muted)">+${b.groups.length - 5} أخرى</span>` : '';
+
+        return `
+        <div id="batch-${b.id}" style="border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:12px;background:var(--bg-card2)">
+            <div style="display:flex;align-items:flex-start;gap:10px">
+                <div style="flex:1;min-width:0">
+                    <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+                        <span style="font-size:11px;color:var(--text-muted)"><i class="fas fa-clock"></i> ${b.sent_at}</span>
+                        <span style="font-size:11px;background:rgba(59,165,92,.15);color:#3ba55c;border-radius:6px;padding:1px 7px">
+                            ✅ ${b.group_count} مجموعة
+                        </span>
+                        ${b.has_media ? '<span style="font-size:11px;background:rgba(88,101,242,.15);color:var(--primary);border-radius:6px;padding:1px 7px"><i class="fas fa-image"></i> مع صورة</span>' : ''}
+                        ${isEdited ? `<span style="font-size:11px;background:rgba(250,168,26,.15);color:var(--warning);border-radius:6px;padding:1px 7px"><i class="fas fa-edit"></i> مُعدَّلة ${b.edited_at}</span>` : ''}
+                    </div>
+                    <div id="batch-text-${b.id}" style="font-size:13px;color:var(--text);background:var(--bg-input);border-radius:8px;padding:10px;margin-bottom:8px;white-space:pre-wrap;word-break:break-word;max-height:80px;overflow:hidden;cursor:pointer" onclick="this.style.maxHeight=this.style.maxHeight==='none'?'80px':'none'">
+                        ${b.text ? b.text.replace(/</g,'&lt;').replace(/>/g,'&gt;') : '<span style="color:var(--text-muted);font-style:italic">رسالة بصورة فقط (بدون نص)</span>'}
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:4px">${groupNames}${moreGroups}</div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:6px;flex-shrink:0">
+                    <button onclick="openEditModal('${b.id}', ${JSON.stringify(b.text || '')})"
+                        style="background:rgba(0,212,170,.15);border:1px solid rgba(0,212,170,.3);color:var(--accent);border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px;white-space:nowrap">
+                        <i class="fas fa-edit"></i> تعديل
+                    </button>
+                    <button onclick="deleteBatch('${b.id}', '${(b.groups||[]).length}')"
+                        style="background:rgba(237,66,69,.12);border:1px solid rgba(237,66,69,.3);color:var(--danger);border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px;white-space:nowrap">
+                        <i class="fas fa-trash"></i> حذف
+                    </button>
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+
+    container.innerHTML = html;
+    updateBatchBadge();
+}
+
+async function loadSentBatches() {
+    try {
+        const res = await fetch('/api/sent_batches');
+        const data = await res.json();
+        if (data.success) {
+            sentBatches = data.batches;
+            renderBatches();
+        }
+    } catch (e) { console.error(e); }
+}
+
+function openEditModal(batchId, currentText) {
+    document.getElementById('editBatchId').value = batchId;
+    document.getElementById('editBatchText').value = currentText;
+    document.getElementById('editBatchModal').style.display = 'flex';
+    setTimeout(() => document.getElementById('editBatchText').focus(), 100);
+}
+
+function closeEditModal() {
+    document.getElementById('editBatchModal').style.display = 'none';
+}
+
+async function confirmEditBatch() {
+    const batchId = document.getElementById('editBatchId').value;
+    const newText = document.getElementById('editBatchText').value.trim();
+    if (!newText) { showToast('❌ النص لا يمكن أن يكون فارغاً', 'error'); return; }
+
+    const btn = document.querySelector('#editBatchModal button.btn-primary');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> جارٍ التعديل...';
+
+    try {
+        const res = await fetch('/api/edit_batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ batch_id: batchId, new_text: newText })
+        });
+        const data = await res.json();
+        showToast(data.message, data.success ? 'success' : 'error');
+        if (data.success) closeEditModal();
+    } catch (e) {
+        showToast('❌ خطأ في الاتصال', 'error');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-check"></i> تعديل الآن في جميع المجموعات';
+    }
+}
+
+async function deleteBatch(batchId, groupCount) {
+    if (!confirm(`⚠️ هل أنت متأكد؟\n\nسيتم حذف الرسالة فعلياً من ${groupCount} مجموعة في تيليجرام ولا يمكن التراجع.`)) return;
+
+    showToast('⏳ جارٍ الحذف من جميع المجموعات...', 'info');
+    try {
+        const res = await fetch('/api/delete_batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ batch_id: batchId })
+        });
+        const data = await res.json();
+        showToast(data.message, data.success ? 'success' : 'error');
+    } catch (e) {
+        showToast('❌ خطأ في الاتصال', 'error');
+    }
+}
+
+// Socket events للـ batch management
+function initBatchSocketEvents() {
+    if (!socket) return;
+
+    // دُفعة جديدة تم إرسالها
+    socket.on('batch_saved', (batch) => {
+        sentBatches.unshift(batch);
+        renderBatches();
+        updateBatchBadge();
+        // وميض على تبويب "رسائلي"
+        const tabBtn = document.getElementById('tabMsgsBtn');
+        if (tabBtn) {
+            tabBtn.style.boxShadow = '0 0 12px var(--accent)';
+            setTimeout(() => tabBtn.style.boxShadow = '', 2000);
+        }
+    });
+
+    // تم التعديل
+    socket.on('batch_edited', (data) => {
+        const b = sentBatches.find(x => x.id === data.batch_id);
+        if (b) {
+            b.text = data.new_text;
+            b.edited_at = new Date().toLocaleString('ar-SA');
+            renderBatches();
+        }
+        showToast(`✏️ تم تعديل ${data.ok} رسالة${data.fail > 0 ? ` (${data.fail} فشل)` : ''}`, data.fail > 0 ? 'warning' : 'success');
+    });
+
+    // تم الحذف
+    socket.on('batch_deleted', (data) => {
+        sentBatches = sentBatches.filter(x => x.id !== data.batch_id);
+        renderBatches();
+        showToast(`🗑️ تم حذف ${data.ok} رسالة${data.fail > 0 ? ` (${data.fail} فشل)` : ''}`, data.fail > 0 ? 'warning' : 'success');
+    });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     initSocket();
     if ('Notification' in window) Notification.requestPermission();
@@ -1773,6 +2021,9 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('loginPhone').value = '{{ settings.get("phone", "") }}';
     document.getElementById('loginPhone_display').textContent = '{{ settings.get("phone", "") }}';
     {% endif %}
+
+    // تهيئة socket events للـ batches بعد نصف ثانية
+    setTimeout(initBatchSocketEvents, 500);
 
     setInterval(refreshStatus, 30000);
 });

@@ -140,6 +140,9 @@ class UserData:
         self.thread = None
         self.phone_number = None
         self.auto_replies = []
+        # سجل الرسائل المُرسلة جماعياً في الجلسة الحالية
+        # [{id, text, has_media, sent_at, entries:[{chat_id,msg_id,chat_title}]}]
+        self.sent_batches = []
 
 
 class TelegramClientManager:
@@ -520,6 +523,10 @@ class TelegramClientManager:
         sent = 0
         errors = 0
         total = len(groups)
+        batch_id = str(uuid.uuid4())
+        has_media = bool(image_path and os.path.exists(image_path))
+        batch_entries = []  # [{chat_id, msg_id, chat_title, chat_username}]
+
         socketio.emit('log_update', {"message": f"📤 بدء الإرسال إلى {total} مجموعة..."}, to=self.user_id)
 
         for i, group in enumerate(groups):
@@ -534,7 +541,6 @@ class TelegramClientManager:
                         chat = result.chats[0] if hasattr(result, 'chats') and result.chats else None
                     except Exception as je:
                         if 'Already' in str(je) or 'USER_ALREADY' in str(je):
-                            # مسبقاً عضو - ابحث عن المحادثة
                             async for dialog in self.client.iter_dialogs():
                                 if hasattr(dialog.entity, 'username'):
                                     chat = dialog.entity
@@ -550,15 +556,30 @@ class TelegramClientManager:
                 if chat is None:
                     raise Exception("لم يتم العثور على المجموعة")
 
-                if image_path and os.path.exists(image_path):
-                    await self.client.send_file(chat, image_path, caption=message or "")
+                sent_msg = None
+                if has_media:
+                    sent_msg = await self.client.send_file(chat, image_path, caption=message or "")
                 elif message:
-                    await self.client.send_message(chat, message)
+                    sent_msg = await self.client.send_message(chat, message)
                 else:
                     raise Exception("لا يوجد محتوى للإرسال")
 
                 sent += 1
                 chat_name = getattr(chat, 'title', None) or getattr(chat, 'username', entity_str)
+                chat_username = getattr(chat, 'username', None)
+                chat_id = getattr(chat, 'id', None)
+                msg_id = sent_msg.id if sent_msg else None
+
+                # حفظ معرّف الرسالة للتعديل/الحذف لاحقاً
+                if chat_id and msg_id:
+                    batch_entries.append({
+                        "chat_id": chat_id,
+                        "msg_id": msg_id,
+                        "chat_title": chat_name,
+                        "chat_username": chat_username,
+                        "entity_str": entity_str
+                    })
+
                 socketio.emit('log_update', {"message": f"✅ [{i+1}/{total}] أُرسل إلى {chat_name}"}, to=self.user_id)
                 with USERS_LOCK:
                     ud = USERS.get(self.user_id)
@@ -577,10 +598,112 @@ class TelegramClientManager:
                         socketio.emit('stats_update', dict(ud.stats), to=self.user_id)
                 await asyncio.sleep(1)
 
+        # حفظ الدُّفعة في سجل الجلسة
+        if batch_entries:
+            batch_record = {
+                "id": batch_id,
+                "text": message or "",
+                "has_media": has_media,
+                "sent_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "sent_count": sent,
+                "entries": batch_entries
+            }
+            with USERS_LOCK:
+                ud = USERS.get(self.user_id)
+                if ud:
+                    ud.sent_batches.append(batch_record)
+            # إشعار الفرونت إند بالدُّفعة الجديدة
+            socketio.emit('batch_saved', batch_record, to=self.user_id)
+
         socketio.emit('log_update', {
             "message": f"📊 اكتمل الإرسال: ✅ {sent} ناجح  ❌ {errors} فاشل  من أصل {total}"
         }, to=self.user_id)
         socketio.emit('send_complete', {"sent": sent, "errors": errors, "total": total}, to=self.user_id)
+
+    async def _edit_batch_messages(self, batch_id, new_text):
+        """تعديل جميع رسائل دُفعة في كل المجموعات"""
+        with USERS_LOCK:
+            ud = USERS.get(self.user_id)
+            if not ud:
+                return {"ok": False, "msg": "المستخدم غير موجود"}
+            batch = next((b for b in ud.sent_batches if b["id"] == batch_id), None)
+
+        if not batch:
+            return {"ok": False, "msg": "الدُّفعة غير موجودة"}
+
+        ok_count = 0
+        fail_count = 0
+        for entry in batch["entries"]:
+            try:
+                chat_id = entry["chat_id"]
+                msg_id = entry["msg_id"]
+                await self.client.edit_message(chat_id, msg_id, new_text)
+                ok_count += 1
+                socketio.emit('log_update', {
+                    "message": f"✏️ تم تعديل الرسالة في {entry['chat_title']}"
+                }, to=self.user_id)
+                await asyncio.sleep(0.5)
+            except Exception as e:
+                fail_count += 1
+                socketio.emit('log_update', {
+                    "message": f"❌ فشل التعديل في {entry.get('chat_title','?')}: {str(e)[:60]}"
+                }, to=self.user_id)
+
+        # تحديث النص في السجل
+        with USERS_LOCK:
+            ud = USERS.get(self.user_id)
+            if ud:
+                for b in ud.sent_batches:
+                    if b["id"] == batch_id:
+                        b["text"] = new_text
+                        b["edited_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        break
+
+        socketio.emit('batch_edited', {
+            "batch_id": batch_id, "new_text": new_text,
+            "ok": ok_count, "fail": fail_count
+        }, to=self.user_id)
+        return {"ok": True, "edited": ok_count, "failed": fail_count}
+
+    async def _delete_batch_messages(self, batch_id):
+        """حذف جميع رسائل دُفعة من كل المجموعات"""
+        with USERS_LOCK:
+            ud = USERS.get(self.user_id)
+            if not ud:
+                return {"ok": False, "msg": "المستخدم غير موجود"}
+            batch = next((b for b in ud.sent_batches if b["id"] == batch_id), None)
+
+        if not batch:
+            return {"ok": False, "msg": "الدُّفعة غير موجودة"}
+
+        ok_count = 0
+        fail_count = 0
+        for entry in batch["entries"]:
+            try:
+                chat_id = entry["chat_id"]
+                msg_id = entry["msg_id"]
+                await self.client.delete_messages(chat_id, [msg_id])
+                ok_count += 1
+                socketio.emit('log_update', {
+                    "message": f"🗑️ تم حذف الرسالة من {entry['chat_title']}"
+                }, to=self.user_id)
+                await asyncio.sleep(0.5)
+            except Exception as e:
+                fail_count += 1
+                socketio.emit('log_update', {
+                    "message": f"❌ فشل الحذف من {entry.get('chat_title','?')}: {str(e)[:60]}"
+                }, to=self.user_id)
+
+        # إزالة الدُّفعة من السجل
+        with USERS_LOCK:
+            ud = USERS.get(self.user_id)
+            if ud:
+                ud.sent_batches = [b for b in ud.sent_batches if b["id"] != batch_id]
+
+        socketio.emit('batch_deleted', {
+            "batch_id": batch_id, "ok": ok_count, "fail": fail_count
+        }, to=self.user_id)
+        return {"ok": True, "deleted": ok_count, "failed": fail_count}
 
 
 def get_or_create_user(user_id):
@@ -998,6 +1121,83 @@ def api_reset_stats():
         ud.stats = {"sent": 0, "errors": 0, "alerts": 0, "replies": 0}
     socketio.emit('stats_update', dict(ud.stats), to=uid)
     return jsonify({"success": True, "message": "✅ تم إعادة تعيين الإحصائيات"})
+
+
+# ─── إدارة الرسائل المُرسلة جماعياً ───────────────────────────
+
+@app.route("/api/sent_batches", methods=["GET"])
+def api_sent_batches():
+    uid = get_current_user_id()
+    ud = get_or_create_user(uid)
+    with USERS_LOCK:
+        batches = list(ud.sent_batches)
+    # نُرجع بدون entries الكاملة لتخفيف الحجم (فقط العدد)
+    result = []
+    for b in reversed(batches):
+        result.append({
+            "id": b["id"],
+            "text": b["text"],
+            "has_media": b.get("has_media", False),
+            "sent_at": b["sent_at"],
+            "edited_at": b.get("edited_at"),
+            "sent_count": b.get("sent_count", len(b["entries"])),
+            "group_count": len(b["entries"]),
+            "groups": [{"title": e["chat_title"], "username": e.get("chat_username")} for e in b["entries"]]
+        })
+    return jsonify({"success": True, "batches": result})
+
+
+@app.route("/api/edit_batch", methods=["POST"])
+def api_edit_batch():
+    uid = get_current_user_id()
+    ud = get_or_create_user(uid)
+    if not ud.authenticated:
+        return jsonify({"success": False, "message": "❌ يجب تسجيل الدخول أولاً"})
+    data = request.json or {}
+    batch_id = data.get("batch_id", "")
+    new_text = data.get("new_text", "")
+    if not batch_id or not new_text:
+        return jsonify({"success": False, "message": "❌ بيانات ناقصة"})
+    if not ud.client_manager:
+        return jsonify({"success": False, "message": "❌ الاتصال غير جاهز"})
+
+    def run_edit():
+        try:
+            ud.client_manager.run_coroutine(
+                ud.client_manager._edit_batch_messages(batch_id, new_text),
+                timeout=120
+            )
+        except Exception as e:
+            socketio.emit('log_update', {"message": f"❌ خطأ في التعديل: {str(e)[:100]}"}, to=uid)
+
+    threading.Thread(target=run_edit, daemon=True).start()
+    return jsonify({"success": True, "message": "⏳ جارٍ تعديل الرسائل في جميع المجموعات..."})
+
+
+@app.route("/api/delete_batch", methods=["POST"])
+def api_delete_batch():
+    uid = get_current_user_id()
+    ud = get_or_create_user(uid)
+    if not ud.authenticated:
+        return jsonify({"success": False, "message": "❌ يجب تسجيل الدخول أولاً"})
+    data = request.json or {}
+    batch_id = data.get("batch_id", "")
+    if not batch_id:
+        return jsonify({"success": False, "message": "❌ batch_id مطلوب"})
+    if not ud.client_manager:
+        return jsonify({"success": False, "message": "❌ الاتصال غير جاهز"})
+
+    def run_delete():
+        try:
+            ud.client_manager.run_coroutine(
+                ud.client_manager._delete_batch_messages(batch_id),
+                timeout=120
+            )
+        except Exception as e:
+            socketio.emit('log_update', {"message": f"❌ خطأ في الحذف: {str(e)[:100]}"}, to=uid)
+
+    threading.Thread(target=run_delete, daemon=True).start()
+    return jsonify({"success": True, "message": "⏳ جارٍ حذف الرسائل من جميع المجموعات..."})
 
 
 @app.route("/api/send_now", methods=["POST"])
